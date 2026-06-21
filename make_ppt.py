@@ -2,6 +2,7 @@ import os
 import json
 from pptx import Presentation
 from pptx.util import Emu, Inches
+from pptx.enum.action import PP_ACTION
 
 INPUT_DIR = "output"
 OUTPUT_DIR = "pptx"
@@ -20,9 +21,19 @@ for shp in template_slide.shapes:
 
     if shp.name.upper() == "PRE":
         pre_shape = shp
+        if shp.click_action.action == PP_ACTION.PREVIOUS_SLIDE:
+            print("PRE có action: Previous Slide")
 
     elif shp.name.upper() == "NEXT":
         next_shape = shp
+        if shp.click_action.action == PP_ACTION.NEXT_SLIDE:
+            print("NEXT có action: Next Slide")
+
+if pre_shape is None:
+    raise RuntimeError('Không tìm thấy shape tên PRE trong template PowerPoint')
+
+if next_shape is None:
+    raise RuntimeError('Không tìm thấy shape tên NEXT trong template PowerPoint')
 
 # Fixed slide size để đồng nhất tỉ lệ (13.333 x 7.5 inch)
 FIXED_SLIDE_WIDTH = Inches(13.333)
@@ -46,6 +57,33 @@ def scale_nav_y(value, prs):
 
 def px_to_emu(px):
     return int(px * 9525)
+
+def set_relative_slide_action(shape, action):
+    """
+    Gán action động của PowerPoint cho shape:
+    - PP_ACTION.PREVIOUS_SLIDE -> Hyperlink to: Previous Slide
+    - PP_ACTION.NEXT_SLIDE     -> Hyperlink to: Next Slide
+
+    Lưu ý: python-pptx chỉ có setter public cho target_slide,
+    tức là trỏ đến một slide cụ thể. Vì cần action động Previous/Next,
+    ta ghi trực tiếp vào XML hlinkClick của shape.
+    """
+    action_to_jump = {
+        PP_ACTION.PREVIOUS_SLIDE: "previousslide",
+        PP_ACTION.NEXT_SLIDE: "nextslide",
+    }
+
+    if action not in action_to_jump:
+        raise ValueError(f"Action không hỗ trợ: {action}")
+
+    click_action = shape.click_action
+
+    click_action._clear_click_action()
+
+    hlink = click_action._element.get_or_add_hlinkClick()
+    hlink.action = f"ppaction://hlinkshowjump?jump={action_to_jump[action]}"
+
+    return shape
 
 if not os.path.exists(OUTPUT_DIR):
     os.makedirs(OUTPUT_DIR)
@@ -169,7 +207,7 @@ for folder in folders:
                     height=next_height
                 )
                 if len(slides) > 1:
-                    shp.click_action.target_slide = slides[idx + 1]
+                    set_relative_slide_action(shp, PP_ACTION.NEXT_SLIDE)
 
         # Slide cuối
         elif idx == len(slides) - 1:
@@ -189,7 +227,7 @@ for folder in folders:
                     height=pre_height
                 )
                 if len(slides) > 1:
-                    shp.click_action.target_slide = slides[idx - 1]
+                    set_relative_slide_action(shp, PP_ACTION.PREVIOUS_SLIDE)
 
         # Slide giữa
         else:
@@ -201,7 +239,7 @@ for folder in folders:
                     width=PRE_WIDTH,
                     height=PRE_HEIGHT
                 )
-                shp_pre.click_action.target_slide = slides[idx - 1]
+                set_relative_slide_action(shp_pre, PP_ACTION.PREVIOUS_SLIDE)
 
             if os.path.exists(TEMPLATE_NEXT):
                 shp_next = slide.shapes.add_picture(
@@ -211,7 +249,7 @@ for folder in folders:
                     width=NEXT_WIDTH,
                     height=NEXT_HEIGHT
                 )
-                shp_next.click_action.target_slide = slides[idx + 1]
+                set_relative_slide_action(shp_next, PP_ACTION.NEXT_SLIDE)
 
     # 🔥 save file ppt cho từng folder
     output_file = os.path.join(OUTPUT_DIR, f"{folder}.pptx")
